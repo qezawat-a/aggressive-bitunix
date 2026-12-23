@@ -1,2 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bitunix-futures-agent"
+version = "0.1.0"
+description = "Bitunix futures trading agent with REST scanning, WebSocket monitoring, and a Vercel dashboard"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.27,<1",
+    "websockets>=12,<18",
+    "python-dotenv>=1.0",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
+
+[project.scripts]
+bitunix-agent = "main:main"
+
+[tool.setuptools]
+py-modules = [
+    "bitunix_rest",
+    "bitunix_ws",
+    "config",
+    "dashboard",
+    "executor",
+    "main",
+    "strategy",
+    "symbol_scanner",
+]
+
 [tool.vercel]
 entrypoint = "dashboard:app"

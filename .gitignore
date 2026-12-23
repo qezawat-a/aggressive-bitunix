@@ -6,3 +6,6 @@ venv/
 trades.jsonl
 *.jsonl
 .pytest_cache/
+build/
+dist/
+*.egg-info/
