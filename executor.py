@@ -204,33 +204,6 @@ class Executor:
             candidate, side, entry, signal.stop or entry, is_take_profit=False
         )
 
-        stop_distance = abs(entry - sl)
-        tp_distance = abs(tp - entry)
-        if stop_distance <= 0:
-            return ExecutionResult(False, self.cfg.dry_run, "rounded stop equals entry")
-        cost_pct = (
-            Decimal(2) * self.cfg.taker_fee_rate
-            + (signal.spread_bps or Decimal("0")) / Decimal(10000)
-        )
-        if stop_distance / entry < cost_pct * self.cfg.min_stop_cost_multiple:
-            return ExecutionResult(
-                False,
-                self.cfg.dry_run,
-                (
-                    f"stop {stop_distance / entry:.4%} too tight versus "
-                    f"fees+spread {cost_pct:.4%}"
-                ),
-            )
-        if tp_distance < stop_distance * self.cfg.min_rr_after_rounding:
-            return ExecutionResult(
-                False,
-                self.cfg.dry_run,
-                (
-                    f"rounded R:R {tp_distance / stop_distance:.2f} "
-                    f"< {self.cfg.min_rr_after_rounding}"
-                ),
-            )
-
         client_id = "bxa" + uuid.uuid4().hex[:20]
         order: dict[str, Any] = {
             "symbol": candidate.spec.symbol,

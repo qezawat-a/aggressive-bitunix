@@ -136,9 +136,8 @@ Profiles only change entry filters; they never change `DRY_RUN`:
 | `aggressive` | 20 bps | 0.8x | not required | 50 |
 
 Individual flags `--max-spread-bps`, `--max-symbols` and `--no-prior-cross`
-override the profile. Wider spreads mean paying more on entry; the executor
-still rejects orders where tick rounding collapses R:R or the stop is too
-small versus fees + spread.
+override the profile. Wider spreads mean paying more on entry; TP/SL are
+rounded away from entry so tick rounding does not shrink the intended R:R.
 ```
 
 The report shows, per eligible symbol: price, max leverage, exchange minimum

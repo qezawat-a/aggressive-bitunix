@@ -85,8 +85,6 @@ class Config:
     max_stop_to_liq_fraction: Decimal = Decimal("0.45")
     take_profit_rr: Decimal = Decimal("2.0")
     taker_fee_rate: Decimal = Decimal("0.0006")
-    min_rr_after_rounding: Decimal = Decimal("1.5")
-    min_stop_cost_multiple: Decimal = Decimal("1.5")
 
     # --- indicators ---------------------------------------------------------
     kline_limit: int = 100
@@ -152,8 +150,6 @@ class Config:
             max_stop_to_liq_fraction=_dec("MAX_STOP_TO_LIQ_FRACTION", "0.45"),
             take_profit_rr=_dec("TAKE_PROFIT_RR", "2.0"),
             taker_fee_rate=_dec("TAKER_FEE_RATE", "0.0006"),
-            min_rr_after_rounding=_dec("MIN_RR_AFTER_ROUNDING", "1.5"),
-            min_stop_cost_multiple=_dec("MIN_STOP_COST_MULTIPLE", "1.5"),
             kline_limit=_int("KLINE_LIMIT", 100),
             ema_fast=_int("EMA_FAST", 20),
             ema_slow=_int("EMA_SLOW", 50),
