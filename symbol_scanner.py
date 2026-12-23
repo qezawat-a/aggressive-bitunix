@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation, ROUND_FLOOR
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 from typing import Any, Iterable
 
 from bitunix_rest import BitunixREST
@@ -109,10 +109,10 @@ class SymbolSpec:
             return Decimal("0")
         return (qty / self.qty_step).to_integral_value(rounding=ROUND_FLOOR) * self.qty_step
 
-    def round_price(self, price: Decimal) -> Decimal:
+    def round_price(self, price: Decimal, rounding: str = ROUND_FLOOR) -> Decimal:
         if price <= 0 or self.price_tick <= 0:
             return Decimal("0")
-        return (price / self.price_tick).to_integral_value(rounding=ROUND_FLOOR) * self.price_tick
+        return (price / self.price_tick).to_integral_value(rounding=rounding) * self.price_tick
 
     @property
     def qty_decimals(self) -> int:
@@ -125,8 +125,8 @@ class SymbolSpec:
     def qty_str(self, qty: Decimal) -> str:
         return f"{self.round_qty(qty):.{self.qty_decimals}f}"
 
-    def price_str(self, price: Decimal) -> str:
-        return f"{self.round_price(price):.{self.price_decimals}f}"
+    def price_str(self, price: Decimal, rounding: str = ROUND_FLOOR) -> str:
+        return f"{self.round_price(price, rounding):.{self.price_decimals}f}"
 
 
 @dataclass

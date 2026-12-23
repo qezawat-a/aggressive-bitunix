@@ -14,7 +14,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from typing import Any, Optional
 
 from bitunix_rest import (
@@ -52,6 +52,7 @@ class ExecutionResult:
     dry_run: bool
     reason: str
     order: Optional[dict[str, Any]] = None
+    order_handled: bool = False
 
 
 class Executor:
@@ -143,33 +144,44 @@ class Executor:
         price: Decimal,
         *,
         is_take_profit: bool,
-    ) -> Decimal:
-        tick = candidate.spec.price_tick
-        rounded = candidate.spec.round_price(price)
+    ) -> tuple[Decimal, str]:
+        spec = candidate.spec
+        tick = spec.price_tick
+        # Round the target away from entry and the stop away from entry so
+        # tick rounding never shrinks the intended distance.
+        rounding = (
+            ROUND_CEILING
+            if (side == "BUY") == is_take_profit
+            else ROUND_FLOOR
+        )
+        rounded = spec.round_price(price, rounding)
+
         if side == "BUY":
             if is_take_profit and rounded <= entry:
-                rounded = entry + tick
+                rounded = spec.round_price(entry + tick, ROUND_CEILING)
             if not is_take_profit and rounded >= entry:
-                rounded = entry - tick
+                rounded = spec.round_price(entry - tick, ROUND_FLOOR)
         else:
             if is_take_profit and rounded >= entry:
-                rounded = entry - tick
+                rounded = spec.round_price(entry - tick, ROUND_FLOOR)
             if not is_take_profit and rounded <= entry:
-                rounded = entry + tick
+                rounded = spec.round_price(entry + tick, ROUND_CEILING)
         if rounded <= 0:
             rounded = tick
-        return rounded
+        return rounded, rounding
 
     async def execute(self, signal: Signal, candidate: EligibleSymbol) -> ExecutionResult:
         if not signal.is_entry:
-            return ExecutionResult(False, False, "not an entry signal")
+            return ExecutionResult(False, self.cfg.dry_run, "not an entry signal")
 
         if await self.has_exposure():
-            return ExecutionResult(False, False, "position or pending order already exists")
+            return ExecutionResult(
+                False, self.cfg.dry_run, "position or pending order already exists"
+            )
 
         available = self.state.available
         if available <= 0:
-            return ExecutionResult(False, False, "available balance is zero")
+            return ExecutionResult(False, self.cfg.dry_run, "available balance is zero")
 
         entry = signal.entry or candidate.price
         leverage = max(1, min(candidate.leverage, candidate.spec.max_leverage))
@@ -180,17 +192,44 @@ class Executor:
         if qty <= 0 or qty < candidate.spec.min_trade_volume:
             return ExecutionResult(
                 False,
-                False,
+                self.cfg.dry_run,
                 f"qty {qty} below minimum {candidate.spec.min_trade_volume}",
             )
 
         side = "BUY" if signal.action == "LONG" else "SELL"
-        tp = self._price_with_side_guard(
+        tp, tp_rounding = self._price_with_side_guard(
             candidate, side, entry, signal.take_profit or entry, is_take_profit=True
         )
-        sl = self._price_with_side_guard(
+        sl, sl_rounding = self._price_with_side_guard(
             candidate, side, entry, signal.stop or entry, is_take_profit=False
         )
+
+        stop_distance = abs(entry - sl)
+        tp_distance = abs(tp - entry)
+        if stop_distance <= 0:
+            return ExecutionResult(False, self.cfg.dry_run, "rounded stop equals entry")
+        cost_pct = (
+            Decimal(2) * self.cfg.taker_fee_rate
+            + (signal.spread_bps or Decimal("0")) / Decimal(10000)
+        )
+        if stop_distance / entry < cost_pct * self.cfg.min_stop_cost_multiple:
+            return ExecutionResult(
+                False,
+                self.cfg.dry_run,
+                (
+                    f"stop {stop_distance / entry:.4%} too tight versus "
+                    f"fees+spread {cost_pct:.4%}"
+                ),
+            )
+        if tp_distance < stop_distance * self.cfg.min_rr_after_rounding:
+            return ExecutionResult(
+                False,
+                self.cfg.dry_run,
+                (
+                    f"rounded R:R {tp_distance / stop_distance:.2f} "
+                    f"< {self.cfg.min_rr_after_rounding}"
+                ),
+            )
 
         client_id = "bxa" + uuid.uuid4().hex[:20]
         order: dict[str, Any] = {
@@ -200,10 +239,10 @@ class Executor:
             "tradeSide": "OPEN",
             "orderType": "MARKET",
             "clientId": client_id,
-            "tpPrice": candidate.spec.price_str(tp),
+            "tpPrice": candidate.spec.price_str(tp, tp_rounding),
             "tpStopType": self.cfg.tp_stop_type,
             "tpOrderType": self.cfg.tp_order_type,
-            "slPrice": candidate.spec.price_str(sl),
+            "slPrice": candidate.spec.price_str(sl, sl_rounding),
             "slStopType": self.cfg.sl_stop_type,
             "slOrderType": self.cfg.sl_order_type,
         }
@@ -281,7 +320,9 @@ class Executor:
                     "payload": preview,
                 },
             )
-            return ExecutionResult(False, True, "dry-run: signed order logged", order)
+            return ExecutionResult(
+                False, True, "dry-run: signed order logged", order, order_handled=True
+            )
 
         try:
             result = await self.rest.place_order(order)
@@ -307,7 +348,7 @@ class Executor:
             },
         )
         await self.refresh_state()
-        return ExecutionResult(True, False, "order submitted", order)
+        return ExecutionResult(True, False, "order submitted", order, order_handled=True)
 
     async def flash_close(self, position_id: str) -> bool:
         preview = self.rest.signed_preview(

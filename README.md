@@ -121,6 +121,24 @@ python main.py --scan-only     # ranked symbol report, then exit
 python main.py --scan-only --top 20   # compact report for a phone/Termux
 python main.py --once         # one scan + strategy pass
 python main.py --minutes 10   # run 10 minutes with public WebSocket
+
+# More permissive entry gates (more signals, more risk):
+python main.py --profile balanced
+python main.py --profile aggressive --top 5
+```
+
+Profiles only change entry filters; they never change `DRY_RUN`:
+
+| Profile | Max spread | Volume mult | Prior EMA cross | Symbols/cycle |
+|---|---:|---:|---|---:|
+| `conservative` | 8 bps | 1.2x | required | 8 |
+| `balanced` | 12 bps | 1.0x | required | 30 |
+| `aggressive` | 20 bps | 0.8x | not required | 50 |
+
+Individual flags `--max-spread-bps`, `--max-symbols` and `--no-prior-cross`
+override the profile. Wider spreads mean paying more on entry; the executor
+still rejects orders where tick rounding collapses R:R or the stop is too
+small versus fees + spread.
 ```
 
 The report shows, per eligible symbol: price, max leverage, exchange minimum

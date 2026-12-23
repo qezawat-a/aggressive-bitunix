@@ -17,6 +17,7 @@ import logging
 import signal
 import time
 from collections import Counter
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -277,7 +278,8 @@ class Agent:
                     result.dry_run,
                     result.reason,
                 )
-                break
+                if result.order_handled:
+                    break
             self.gate_counts.update(cycle_counts)
             log.info(
                 "gate summary: %s | cumulative: %s",
@@ -313,7 +315,10 @@ class Agent:
                 "private channels and live orders are disabled"
             )
 
-        await self.scan_symbols(report=True)
+        try:
+            await self.scan_symbols(report=True)
+        except Exception:
+            log.exception("initial symbol scan failed; the trading loop will retry")
 
         self.public_ws = BitunixWebSocket(
             self.cfg.public_ws_url,
@@ -356,6 +361,34 @@ class Agent:
             await self.rest.aclose()
 
 
+PROFILES: dict[str, dict[str, Any]] = {
+    "conservative": {},
+    "balanced": {
+        "max_spread_bps": Decimal("12"),
+        "volume_multiplier": Decimal("1.0"),
+        "max_symbols_per_cycle": 30,
+    },
+    "aggressive": {
+        "max_spread_bps": Decimal("20"),
+        "volume_multiplier": Decimal("0.8"),
+        "max_symbols_per_cycle": 50,
+        "require_prior_cross": False,
+        "min_top_book_usdt": Decimal("5"),
+    },
+}
+
+
+def apply_overrides(cfg: Config, args: argparse.Namespace) -> Config:
+    changes: dict[str, Any] = dict(PROFILES.get(args.profile, {}))
+    if args.max_spread_bps is not None:
+        changes["max_spread_bps"] = Decimal(str(args.max_spread_bps))
+    if args.max_symbols is not None:
+        changes["max_symbols_per_cycle"] = args.max_symbols
+    if args.no_prior_cross:
+        changes["require_prior_cross"] = False
+    return replace(cfg, **changes) if changes else cfg
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Bitunix Futures trading agent")
     parser.add_argument("--once", action="store_true", help="run one poll/evaluate cycle")
@@ -366,6 +399,29 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="show only the top N symbols in the scan report (0 or omitted = all)",
+    )
+    parser.add_argument(
+        "--profile",
+        choices=sorted(PROFILES),
+        default="conservative",
+        help="entry-gate preset (default: conservative)",
+    )
+    parser.add_argument(
+        "--max-spread-bps",
+        type=float,
+        default=None,
+        help="override MAX_SPREAD_BPS for this run",
+    )
+    parser.add_argument(
+        "--max-symbols",
+        type=int,
+        default=None,
+        help="override MAX_SYMBOLS_PER_CYCLE for this run",
+    )
+    parser.add_argument(
+        "--no-prior-cross",
+        action="store_true",
+        help="trigger on reclaim/breakout without requiring the previous candle to cross the EMA",
     )
     parser.add_argument("--log-level", default=None, help="override LOG_LEVEL")
     return parser
@@ -388,8 +444,15 @@ async def async_main(cfg: Config, args: argparse.Namespace) -> None:
 
 def main() -> None:
     args = build_parser().parse_args()
-    cfg = Config.from_env()
+    cfg = apply_overrides(Config.from_env(), args)
     configure_logging(args.log_level or cfg.log_level)
+    log.info(
+        "profile=%s max_spread=%sbps max_symbols=%d prior_cross=%s",
+        args.profile,
+        cfg.max_spread_bps,
+        cfg.max_symbols_per_cycle,
+        cfg.require_prior_cross,
+    )
     try:
         asyncio.run(async_main(cfg, args))
     except KeyboardInterrupt:

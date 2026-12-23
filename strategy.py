@@ -198,7 +198,7 @@ class Strategy:
             current_ema is not None
             and previous_ema is not None
             and current.close > current_ema
-            and previous.close <= previous_ema
+            and (not self.cfg.require_prior_cross or previous.close <= previous_ema)
             and current.close > previous.high
             and volume_ok
         )
@@ -206,7 +206,7 @@ class Strategy:
             current_ema is not None
             and previous_ema is not None
             and current.close < current_ema
-            and previous.close >= previous_ema
+            and (not self.cfg.require_prior_cross or previous.close >= previous_ema)
             and current.close < previous.low
             and volume_ok
         )

@@ -78,12 +78,15 @@ class Config:
     sl_order_type: str = "MARKET"
     max_spread_bps: Decimal = Decimal("8")
     min_top_book_usdt: Decimal = Decimal("10")
+    require_prior_cross: bool = True
     min_stop_pct: Decimal = Decimal("0.0025")
     max_stop_pct: Decimal = Decimal("0.03")
     atr_stop_mult: Decimal = Decimal("1.2")
     max_stop_to_liq_fraction: Decimal = Decimal("0.45")
     take_profit_rr: Decimal = Decimal("2.0")
     taker_fee_rate: Decimal = Decimal("0.0006")
+    min_rr_after_rounding: Decimal = Decimal("1.5")
+    min_stop_cost_multiple: Decimal = Decimal("1.5")
 
     # --- indicators ---------------------------------------------------------
     kline_limit: int = 100
@@ -142,12 +145,15 @@ class Config:
             sl_order_type=_str("SL_ORDER_TYPE", "MARKET").upper(),
             max_spread_bps=_dec("MAX_SPREAD_BPS", "8"),
             min_top_book_usdt=_dec("MIN_TOP_BOOK_USDT", "10"),
+            require_prior_cross=_bool("REQUIRE_PRIOR_CROSS", True),
             min_stop_pct=_dec("MIN_STOP_PCT", "0.0025"),
             max_stop_pct=_dec("MAX_STOP_PCT", "0.03"),
             atr_stop_mult=_dec("ATR_STOP_MULT", "1.2"),
             max_stop_to_liq_fraction=_dec("MAX_STOP_TO_LIQ_FRACTION", "0.45"),
             take_profit_rr=_dec("TAKE_PROFIT_RR", "2.0"),
             taker_fee_rate=_dec("TAKER_FEE_RATE", "0.0006"),
+            min_rr_after_rounding=_dec("MIN_RR_AFTER_ROUNDING", "1.5"),
+            min_stop_cost_multiple=_dec("MIN_STOP_COST_MULTIPLE", "1.5"),
             kline_limit=_int("KLINE_LIMIT", 100),
             ema_fast=_int("EMA_FAST", 20),
             ema_slow=_int("EMA_SLOW", 50),
