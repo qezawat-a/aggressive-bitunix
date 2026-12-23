@@ -16,6 +16,7 @@ import contextlib
 import logging
 import signal
 import time
+from collections import Counter
 from decimal import Decimal
 from typing import Any
 
@@ -48,9 +49,14 @@ def _upsert(rows: list[dict[str, Any]], key: str, item: dict[str, Any]) -> None:
     rows.append(item)
 
 
+def _counts_text(counter: Counter[str]) -> str:
+    return ", ".join(f"{name}={count}" for name, count in counter.most_common()) or "none"
+
+
 class Agent:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, top_n: int | None = None):
         self.cfg = cfg
+        self.top_n = top_n
         self.rest = BitunixREST(cfg)
         self.scanner = SymbolScanner(self.rest, cfg)
         self.strategy = Strategy(self.rest, cfg)
@@ -59,6 +65,7 @@ class Agent:
         self.stop = asyncio.Event()
         self.eligible: list[EligibleSymbol] = []
         self._cursor = 0
+        self.gate_counts: Counter[str] = Counter()
         self.public_ws: BitunixWebSocket | None = None
         self.private_ws: BitunixWebSocket | None = None
         self.public_cache: dict[str, Any] = {}
@@ -152,7 +159,7 @@ class Agent:
             log.exception("REST reconciliation failed")
 
     # -- startup -----------------------------------------------------------
-    async def startup_scan(self) -> None:
+    async def scan_symbols(self, *, report: bool = True) -> None:
         balance = await self.scanner.get_available_balance()
         result = await self.scanner.scan(balance)
         # The scanner ranks by affordable notional for the report. For actual
@@ -166,14 +173,25 @@ class Agent:
             ),
             reverse=True,
         )
-        print(self.scanner.format_report(result))
+        if report:
+            print(self.scanner.format_report(result, top=self.top_n))
+        else:
+            log.info(
+                "scan refreshed: available=%s %s (%s), %d eligible",
+                result.balance.available,
+                self.cfg.margin_coin,
+                result.balance.source,
+                len(result.eligible),
+            )
         if self.eligible and self.public_ws is not None:
             await self.public_ws.set_public_symbol(self.eligible[0].spec.symbol)
 
     # -- REST polling loop -------------------------------------------------
     async def trading_loop(self, max_cycles: int | None = None) -> None:
         cycles = 0
-        next_scan = 0.0
+        next_scan = (
+            time.monotonic() + self.cfg.scan_refresh_seconds if self.eligible else 0.0
+        )
         while not self.stop.is_set():
             if max_cycles is not None and cycles >= max_cycles:
                 return
@@ -189,7 +207,7 @@ class Agent:
             now = time.monotonic()
             if now >= next_scan or not self.eligible:
                 try:
-                    await self.startup_scan()
+                    await self.scan_symbols(report=False)
                     next_scan = now + self.cfg.scan_refresh_seconds
                 except Exception:
                     log.exception("symbol scan failed")
@@ -213,6 +231,17 @@ class Agent:
             total = len(self.eligible)
             start = self._cursor % total
             ordered = [self.eligible[(start + i) % total] for i in range(total)]
+            log.info(
+                "cycle %d: available=%s %s (%s), max_spread=%s bps, evaluating %d of %d symbols",
+                cycles,
+                self.state.available,
+                self.cfg.margin_coin,
+                self.state.source,
+                self.cfg.max_spread_bps,
+                min(self.cfg.max_symbols_per_cycle, total),
+                total,
+            )
+            cycle_counts: Counter[str] = Counter()
             evaluated = 0
             for candidate in ordered:
                 if self.stop.is_set() or evaluated >= self.cfg.max_symbols_per_cycle:
@@ -221,12 +250,16 @@ class Agent:
                 try:
                     signal: Signal = await self.strategy.evaluate(candidate)
                 except Exception:
+                    cycle_counts["error"] += 1
                     log.exception("strategy failed for %s", candidate.spec.symbol)
                     continue
+                gate = signal.failed_gate or ("entry" if signal.is_entry else "unknown")
+                cycle_counts[gate] += 1
                 log.info(
-                    "signal %-12s %-4s %s",
+                    "signal %-12s %-4s gate=%-14s %s",
                     candidate.spec.symbol,
                     signal.action,
+                    gate,
                     signal.reason,
                 )
                 if not signal.is_entry:
@@ -245,6 +278,12 @@ class Agent:
                     result.reason,
                 )
                 break
+            self.gate_counts.update(cycle_counts)
+            log.info(
+                "gate summary: %s | cumulative: %s",
+                _counts_text(cycle_counts),
+                _counts_text(self.gate_counts),
+            )
             self._cursor = (start + evaluated) % total
 
             await self._sleep_or_stop(self.cfg.poll_interval_seconds)
@@ -261,11 +300,12 @@ class Agent:
                 loop.add_signal_handler(sig, self.stop.set)
 
         log.info(
-            "starting: dry_run=%s paper=%s margin_coin=%s balance=%s",
+            "starting: dry_run=%s paper=%s margin_coin=%s balance=%s max_spread=%sbps",
             self.cfg.dry_run,
             self.cfg.is_paper,
             self.cfg.margin_coin,
             self.cfg.paper_balance if self.cfg.is_paper else "live",
+            self.cfg.max_spread_bps,
         )
         if self.cfg.is_paper:
             log.warning(
@@ -273,7 +313,7 @@ class Agent:
                 "private channels and live orders are disabled"
             )
 
-        await self.startup_scan()
+        await self.scan_symbols(report=True)
 
         self.public_ws = BitunixWebSocket(
             self.cfg.public_ws_url,
@@ -321,6 +361,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--once", action="store_true", help="run one poll/evaluate cycle")
     parser.add_argument("--scan-only", action="store_true", help="print the symbol scan and exit")
     parser.add_argument("--minutes", type=float, default=None, help="stop after N minutes")
+    parser.add_argument(
+        "--top",
+        type=int,
+        default=None,
+        help="show only the top N symbols in the scan report (0 or omitted = all)",
+    )
     parser.add_argument("--log-level", default=None, help="override LOG_LEVEL")
     return parser
 
@@ -331,12 +377,12 @@ async def async_main(cfg: Config, args: argparse.Namespace) -> None:
         try:
             scanner = SymbolScanner(rest, cfg)
             balance = await scanner.get_available_balance()
-            print(scanner.format_report(await scanner.scan(balance)))
+            print(scanner.format_report(await scanner.scan(balance), top=args.top))
         finally:
             await rest.aclose()
         return
 
-    agent = Agent(cfg)
+    agent = Agent(cfg, top_n=args.top)
     await agent.run(once=args.once, minutes=args.minutes)
 
 
@@ -348,6 +394,14 @@ def main() -> None:
         asyncio.run(async_main(cfg, args))
     except KeyboardInterrupt:
         pass
+
+
+# Vercel's Python runtime looks for an ASGI/WSGI object named ``app`` in this
+# module. The dashboard is deployed there; the trading worker is not.
+try:
+    from dashboard import app  # noqa: F401
+except ImportError:
+    pass
 
 
 if __name__ == "__main__":

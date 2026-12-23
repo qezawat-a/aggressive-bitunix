@@ -62,6 +62,7 @@ class Signal:
     liquidation_distance_pct: Optional[Decimal] = None
     stop_distance_pct: Optional[Decimal] = None
     checks: dict[str, Any] = field(default_factory=dict)
+    failed_gate: str = ""
 
     @property
     def is_entry(self) -> bool:
@@ -149,11 +150,11 @@ class Strategy:
 
         minimum = max(self.cfg.ema_slow, self.cfg.atr_period + 2) + 2
         if len(candles15) < minimum or len(candles5) < minimum:
-            return Signal(symbol, "HOLD", "not enough closed candles")
+            return Signal(symbol, "HOLD", "not enough closed candles", failed_gate="candles")
 
         bid, ask, bid_qty, ask_qty = best_bid_ask(depth)
         if bid is None or ask is None or ask <= bid or bid <= 0:
-            return Signal(symbol, "HOLD", "order book unavailable or crossed")
+            return Signal(symbol, "HOLD", "order book unavailable or crossed", failed_gate="book")
 
         mid = (bid + ask) / Decimal(2)
         spread_bps = (ask - bid) / mid * Decimal(10000)
@@ -221,13 +222,20 @@ class Strategy:
         }
 
         if spread_bps > self.cfg.max_spread_bps:
-            return Signal(symbol, "HOLD", f"spread {spread_bps:.2f}bps too wide", checks=checks)
+            return Signal(
+                symbol,
+                "HOLD",
+                f"spread {spread_bps:.2f}bps too wide",
+                checks=checks,
+                failed_gate="spread",
+            )
         if top_liquidity < self.cfg.min_top_book_usdt:
             return Signal(
                 symbol,
                 "HOLD",
                 f"top-of-book liquidity {top_liquidity:.2f} USDT too thin",
                 checks=checks,
+                failed_gate="liquidity",
             )
 
         if long_trend and long_trigger:
@@ -243,11 +251,12 @@ class Strategy:
                 "no aligned 15m trend + 5m reclaim trigger",
                 spread_bps=spread_bps,
                 checks=checks,
+                failed_gate="trend_trigger",
             )
 
         atr5 = atr(candles5, self.cfg.atr_period)
         if atr5 is None or atr5 <= 0:
-            return Signal(symbol, "HOLD", "ATR unavailable", checks=checks)
+            return Signal(symbol, "HOLD", "ATR unavailable", checks=checks, failed_gate="atr")
 
         stop_distance = max(atr5 * self.cfg.atr_stop_mult, entry * self.cfg.min_stop_pct)
         stop_distance = min(stop_distance, entry * self.cfg.max_stop_pct)
@@ -268,6 +277,7 @@ class Strategy:
                 "HOLD",
                 "maintenance margin + fees consume the isolated margin at this leverage",
                 checks=checks,
+                failed_gate="liquidation",
             )
         if stop_distance_pct > liquidation_fraction * self.cfg.max_stop_to_liq_fraction:
             return Signal(
@@ -279,6 +289,7 @@ class Strategy:
                 ),
                 spread_bps=spread_bps,
                 checks=checks,
+                failed_gate="liquidation",
             )
 
         if action == "LONG":
@@ -289,7 +300,13 @@ class Strategy:
             take_profit = entry - stop_distance * self.cfg.take_profit_rr
 
         if stop <= 0 or take_profit <= 0:
-            return Signal(symbol, "HOLD", "computed stop/target is not positive", checks=checks)
+            return Signal(
+                symbol,
+                "HOLD",
+                "computed stop/target is not positive",
+                checks=checks,
+                failed_gate="invalid_prices",
+            )
 
         return Signal(
             symbol=symbol,
@@ -305,4 +322,5 @@ class Strategy:
             liquidation_distance_pct=liquidation_fraction,
             stop_distance_pct=stop_distance_pct,
             checks=checks,
+            failed_gate="entry",
         )

@@ -118,13 +118,19 @@ market data but never touches the private account.
 ```bash
 # .env: leave BITUNIX_API_KEY and BITUNIX_SECRET_KEY empty
 python main.py --scan-only     # ranked symbol report, then exit
+python main.py --scan-only --top 20   # compact report for a phone/Termux
 python main.py --once         # one scan + strategy pass
 python main.py --minutes 10   # run 10 minutes with public WebSocket
 ```
 
 The report shows, per eligible symbol: price, max leverage, exchange minimum
 quantity, the exact rounded order quantity, notional, tier and maintenance
-margin rate.
+margin rate. `--top N` limits the rows (use `--top 0` for all); the full report
+is printed once at startup, not on every refresh.
+
+Every strategy cycle also logs the balance it used, its source
+(`paper`/`live`), `MAX_SPREAD_BPS`, and a gate summary such as
+`trend_trigger=5, spread=3`. That makes a `HOLD` line self-explanatory.
 
 At `0.09 USDT`, notional is small (`0.09 * 0.96 * leverage`). Some symbols
 will be excluded by their minimum trade volume. The ones shown are the ones whose
@@ -244,11 +250,14 @@ bitunix-futures-agent/
 ├── symbol_scanner.py    # specs, tiers, affordability ranking
 ├── strategy.py          # candles, EMA/ATR/VWAP, signal gates
 ├── executor.py          # state, single-position guard, sizing, orders
-├── main.py              # asyncio orchestration + CLI
+├── dashboard.py         # FastAPI status page for the Vercel-only deployment
+├── main.py              # asyncio orchestration + CLI (also exposes `app` for Vercel)
 ├── requirements.txt
 ├── .env.example
 ├── .github/workflows/deploy.yml  # manual tag + release workflow
-└── tests/test_core.py   # signing, sizing, indicators, dry-run execution
+└── tests/
+    ├── test_core.py             # signing, sizing, indicators, dry-run execution
+    └── test_dashboard.py        # Vercel ASGI entrypoint + dashboard API
 ```
 
 Run the tests:
@@ -305,7 +314,46 @@ same tag number.
 
 ---
 
-## 12. Troubleshooting
+## 12. Vercel dashboard only
+
+Vercel cannot run the trading engine: serverless functions do not keep the REST
+poll loop or the WebSocket connections alive. The repo therefore exposes a
+small FastAPI dashboard:
+
+- `dashboard.py` defines the ASGI `app`.
+- `main.py` re-exports it, which is what Vercel's Python runtime looks for.
+
+Deploy the repo to Vercel as usual. The previous
+`PYTHON_ENTRYPOINT_NOT_FOUND` error is resolved because `main.py` now exposes
+`app`, but **Vercel will only serve the dashboard**:
+
+| Route | Purpose |
+|---|---|
+| `/` | status page |
+| `/api/health` | liveness JSON |
+| `/api/config` | non-secret runtime config |
+| `/api/engine` | optional worker status via `ENGINE_STATUS_URL` |
+
+The dashboard never holds exchange keys and never places orders. Run the
+trading worker on a long-lived host (Termux, VPS, Railway, Docker):
+
+```bash
+python main.py
+```
+
+Optional: if the worker exposes a status URL, set `ENGINE_STATUS_URL` in Vercel
+and `/api/engine` will proxy it. Without it the page reports “not connected”.
+
+Run the dashboard locally:
+
+```bash
+pip install -r requirements.txt
+uvicorn dashboard:app --reload --port 8000
+```
+
+---
+
+## 13. Troubleshooting
 
 | Symptom | Check |
 |---|---|

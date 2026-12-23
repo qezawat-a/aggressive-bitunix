@@ -320,7 +320,8 @@ class SymbolScanner:
             rejected=len(prelim) - len(eligible),
         )
 
-    def format_report(self, result: ScanResult) -> str:
+    def format_report(self, result: ScanResult, top: int | None = None) -> str:
+        shown = result.eligible if top is None or top <= 0 else result.eligible[:top]
         lines = [
             "",
             "=" * 100,
@@ -330,20 +331,27 @@ class SymbolScanner:
             f"({result.balance.source})",
             f"buffer            : {self.cfg.balance_buffer} "
             f"(~{100 - self.cfg.balance_buffer * 100}% kept for taker fees)",
+            f"max spread gate   : {self.cfg.max_spread_bps} bps",
             f"contracts         : {result.total_contracts} total, "
             f"{result.usdt_contracts} {self.cfg.margin_coin} pairs, "
             f"{len(result.eligible)} eligible, {result.rejected} rejected after sizing",
-            "-" * 100,
-            f"{'SYMBOL':<16}{'PRICE':>14}{'LEV':>6}{'MIN QTY':>14}"
-            f"{'ORDER QTY':>16}{'NOTIONAL':>14}{'TIER':>6}{'MMR':>8}",
-            "-" * 100,
         ]
+        if len(shown) < len(result.eligible):
+            lines.append(f"showing           : top {len(shown)} of {len(result.eligible)} eligible")
+        lines.extend(
+            [
+                "-" * 100,
+                f"{'SYMBOL':<16}{'PRICE':>14}{'LEV':>6}{'MIN QTY':>14}"
+                f"{'ORDER QTY':>16}{'NOTIONAL':>14}{'TIER':>6}{'MMR':>8}",
+                "-" * 100,
+            ]
+        )
         if not result.eligible:
             lines.append(
                 "No symbol is affordable/minimum-sized with this balance. "
                 "Lower leverage cap or increase balance."
             )
-        for item in result.eligible:
+        for item in shown:
             lines.append(
                 f"{item.spec.symbol:<16}{item.price:>14.8g}{item.leverage:>6}"
                 f"{item.spec.qty_str(item.spec.min_trade_volume):>14}"
@@ -353,6 +361,11 @@ class SymbolScanner:
             )
             if item.tier_note:
                 lines.append(f"    note: {item.tier_note}")
+        if len(shown) < len(result.eligible):
+            lines.append(
+                f"... {len(result.eligible) - len(shown)} more eligible symbols "
+                f"not shown (use --top 0 for all)"
+            )
         lines.append("=" * 100)
         return "\n".join(lines)
 

@@ -11,7 +11,13 @@ from bitunix_rest import BitunixREST, generate_signature, sort_params  # noqa: E
 from config import Config  # noqa: E402
 from executor import AccountState, Executor  # noqa: E402
 from strategy import Candle, Signal, atr, best_bid_ask, ema_series, vwap  # noqa: E402
-from symbol_scanner import EligibleSymbol, SymbolSpec  # noqa: E402
+from symbol_scanner import (  # noqa: E402
+    BalanceSnapshot,
+    EligibleSymbol,
+    ScanResult,
+    SymbolScanner,
+    SymbolSpec,
+)
 
 
 class SigningTests(unittest.TestCase):
@@ -55,6 +61,39 @@ class SizingTests(unittest.TestCase):
         self.assertEqual(spec.round_qty(Decimal("1.23456")), Decimal("1.234"))
         self.assertEqual(spec.round_qty(Decimal("0.0009")), Decimal("0"))
         self.assertEqual(spec.qty_str(Decimal("1.2")), "1.200")
+
+    def test_scan_report_top_limit(self):
+        cfg = Config()
+        scanner = SymbolScanner(BitunixREST(cfg), cfg)
+        spec = SymbolSpec(
+            symbol="AAAAUSDT",
+            base="AAAA",
+            quote="USDT",
+            min_trade_volume=Decimal("1"),
+            max_leverage=10,
+            min_leverage=1,
+            qty_step=Decimal("1"),
+            price_tick=Decimal("0.01"),
+            max_market_order_volume=Decimal("1000"),
+            symbol_status="OPEN",
+            api_supported=True,
+        )
+        second = replace(spec, symbol="BBBBUSDT")
+        eligible = [
+            EligibleSymbol(spec, Decimal("1"), 10, Decimal("10"), Decimal("10")),
+            EligibleSymbol(second, Decimal("2"), 10, Decimal("20"), Decimal("10")),
+        ]
+        result = ScanResult(
+            balance=BalanceSnapshot(Decimal("0.09"), "paper"),
+            eligible=eligible,
+            total_contracts=2,
+            usdt_contracts=2,
+        )
+        report = scanner.format_report(result, top=1)
+        self.assertIn("showing           : top 1 of 2 eligible", report)
+        self.assertIn("AAAAUSDT", report)
+        self.assertNotIn("BBBBUSDT", report)
+        self.assertIn("1 more eligible symbols", report)
 
 
 class IndicatorTests(unittest.TestCase):
