@@ -84,6 +84,7 @@ class Config:
     atr_stop_mult: Decimal = Decimal("1.2")
     max_stop_to_liq_fraction: Decimal = Decimal("0.45")
     take_profit_rr: Decimal = Decimal("2.0")
+    min_tp_net_roi: Decimal = Decimal("0.10")
     taker_fee_rate: Decimal = Decimal("0.0006")
 
     # --- indicators ---------------------------------------------------------
@@ -149,6 +150,7 @@ class Config:
             atr_stop_mult=_dec("ATR_STOP_MULT", "1.2"),
             max_stop_to_liq_fraction=_dec("MAX_STOP_TO_LIQ_FRACTION", "0.45"),
             take_profit_rr=_dec("TAKE_PROFIT_RR", "2.0"),
+            min_tp_net_roi=_dec("MIN_TP_NET_ROI", "0.10"),
             taker_fee_rate=_dec("TAKER_FEE_RATE", "0.0006"),
             kline_limit=_int("KLINE_LIMIT", 100),
             ema_fast=_int("EMA_FAST", 20),

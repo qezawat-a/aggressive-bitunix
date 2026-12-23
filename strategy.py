@@ -113,6 +113,19 @@ def vwap(candles: list[Candle], lookback: int) -> Optional[Decimal]:
     return quote / base
 
 
+def target_distance(
+    entry: Decimal,
+    stop_distance: Decimal,
+    leverage: int,
+    spread_bps: Decimal,
+    cfg: Config,
+) -> Decimal:
+    """TP distance: at least RR * stop, and at least a net ROI after costs."""
+    cost_pct = Decimal(2) * cfg.taker_fee_rate + spread_bps / Decimal(10000)
+    min_pct = cost_pct + cfg.min_tp_net_roi / Decimal(max(1, leverage))
+    return max(stop_distance * cfg.take_profit_rr, entry * min_pct)
+
+
 def best_bid_ask(depth: Any) -> tuple[Optional[Decimal], Optional[Decimal], Decimal, Decimal]:
     if not isinstance(depth, dict):
         return None, None, Decimal("0"), Decimal("0")
@@ -292,12 +305,15 @@ class Strategy:
                 failed_gate="liquidation",
             )
 
+        tp_distance = target_distance(
+            entry, stop_distance, leverage, spread_bps, self.cfg
+        )
         if action == "LONG":
             stop = entry - stop_distance
-            take_profit = entry + stop_distance * self.cfg.take_profit_rr
+            take_profit = entry + tp_distance
         else:
             stop = entry + stop_distance
-            take_profit = entry - stop_distance * self.cfg.take_profit_rr
+            take_profit = entry - tp_distance
 
         if stop <= 0 or take_profit <= 0:
             return Signal(

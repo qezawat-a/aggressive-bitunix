@@ -10,7 +10,15 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from bitunix_rest import BitunixREST, generate_signature, sort_params  # noqa: E402
 from config import Config  # noqa: E402
 from executor import AccountState, Executor  # noqa: E402
-from strategy import Candle, Signal, atr, best_bid_ask, ema_series, vwap  # noqa: E402
+from strategy import (  # noqa: E402
+    Candle,
+    Signal,
+    atr,
+    best_bid_ask,
+    ema_series,
+    target_distance,
+    vwap,
+)
 from symbol_scanner import (  # noqa: E402
     BalanceSnapshot,
     EligibleSymbol,
@@ -103,6 +111,23 @@ class IndicatorTests(unittest.TestCase):
         self.assertEqual(series[2], Decimal("2"))
         self.assertEqual(series[3], Decimal("3"))
         self.assertEqual(series[4], Decimal("4"))
+
+    def test_target_distance_respects_net_roi(self):
+        cfg = Config()
+        # 2R = 2.0, but 10x with 5bps spread needs 1.17% for 10% net ROI.
+        self.assertEqual(
+            target_distance(
+                Decimal("100"), Decimal("0.2"), 10, Decimal("5"), cfg
+            ),
+            Decimal("1.17"),
+        )
+        # 2R dominates when the stop is wide.
+        self.assertEqual(
+            target_distance(
+                Decimal("100"), Decimal("2"), 10, Decimal("5"), cfg
+            ),
+            Decimal("4"),
+        )
 
     def test_atr_vwap_depth(self):
         candles = [

@@ -255,6 +255,16 @@ If the stop cannot fit safely inside the liquidation distance, the signal is
 is intentional: the bot does not take a trade that a normal candle would
 liquidate.
 
+Take-profit distance is:
+
+```text
+tp_distance = max(2R, entry × (2×taker_fee + spread + MIN_TP_NET_ROI / leverage))
+```
+
+So a tiny stop cannot produce a tiny TP that the fees would eat. The default
+`MIN_TP_NET_ROI=0.10` targets at least 10% net ROI on margin, and the TP is
+always rounded away from entry.
+
 ---
 
 ## 9. Project layout
